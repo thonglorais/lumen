@@ -76,7 +76,14 @@ var DEFAULTS = {
     liveTile: true,
     // an Audio tile in the app row: TV speakers, a soundbar on HDMI (ARC), both, optical, paired Bluetooth
     audioTile: true,
-    radio: { enabled: true, bufferSeconds: 10, stations: [] },
+    radio: { enabled: true, bufferSeconds: 10, stations: [
+        { name: '1LIVE diggi', url: 'https://wdr-1live-diggi.icecastssl.wdr.de/wdr/1live/diggi/mp3/128/stream.mp3', logo: '' },
+        { name: 'Absolut Relax', url: 'https://absolut-relax.live-sm.absolutradio.de/absolut-relax/stream/mp3', logo: '' },
+        { name: 'COOL Fahrenheit', url: 'https://coolism-web3rd.cdn.byteark.com/stream/1/', logo: '' },
+        { name: '1.FM Deep House', url: 'http://strm112.1.fm/deephouse_mobile_mp3', logo: '' },
+        { name: '1.FM Chillout Lounge', url: 'https://strmreg.1.fm/chilloutlounge_mobile_mp3', logo: '' },
+        { name: 'DanceWave', url: 'https://dancewave.online/dance.ogg', logo: '' }
+    ] },
     // the numbers this TV uses for "TV + soundbar" and "TV + optical" (two per firmware family), learnt when seen
     audio: { tvArc: 8, tvOptical: 9 },
     // with Vetro TV Tuner on, a broadcaster's consent banner gets the remote until it is answered
