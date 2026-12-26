@@ -145,6 +145,10 @@ summary{cursor:pointer;color:var(--muted)}
 .tvtop .wxp:empty{display:none}
 .tvtop .vals:empty{display:none}
 [hidden]{display:none!important}
+.radioLogo {margin:10px 0 18px}
+.radioLogo img {border-radius:11px;background:#242421}
+#presets input {display:block;width:100%;margin-bottom:6px}
+#presets input:invalid {outline:2px solid #d46556}
 </style>
 </head>
 <body>
@@ -191,6 +195,17 @@ summary{cursor:pointer;color:var(--muted)}
 </section>
 
 <section>
+  <h2>Internetradio</h2>
+  <label class="tg"><input type="checkbox" id="radioOn"><span class="sw"></span><span><b>Senderreihe anzeigen</b></span></label>
+  <label class="row" for="radioBuffer"><b>Stream-Puffer (Sekunden)</b>
+    <input id="radioBuffer" type="number" min="0" max="60" step="1" value="10" style="width:90px">
+  </label>
+  <p class="sub">0–60 Sekunden · Standard 10. Gilt ab dem nächsten Senderstart und nach einem Pufferleerlauf. 0 startet sofort. Je nach Gerät und Stream kann die Wiedergabe mit weniger Puffer starten.</p>
+  <p class="sub">Direkte Audio-URL eintragen, z. B. einen MP3-Stream über HTTPS. Nur öffentliche Links ohne Zugangsdaten verwenden. OK startet und stoppt die Wiedergabe.</p>
+  <p class="sub">Logos pro Senderplatz · PNG, JPEG oder WebP bis 5 MB. Die Datei wird auf dem Gerät gespeichert, auf dem Lumen läuft.</p>
+  <div id="presets"></div>
+</section>
+<section>
   <h2>What to show</h2>
   <div class="row" style="margin-bottom:10px"><span>Style</span><select id="style" style="width:auto"><option value="glass">Glass: large clock and weather, frosted tiles</option><option value="minimal">Minimal: small clock, one row of tiles along the bottom</option></select></div>
   <p class="sub">The rows under the clock, from top to bottom (in Minimal the inputs join the end of the app row).</p>
@@ -232,7 +247,7 @@ summary{cursor:pointer;color:var(--muted)}
   <h3>More</h3>
   <label class="tg"><input type="checkbox" id="fade"><span class="sw"></span><span><b>Crossfade</b><small>A slow fade from one picture to the next.</small></span></label>
   <label class="tg"><input type="checkbox" id="drift"><span class="sw"></span><span><b>Slow drift</b><small>Moves the picture by a few pixels over time, against image retention.</small></span></label>
-  <div class="row" style="margin-top:6px"><span>With the remote untouched, show only the clock after</span><select id="idle" style="width:auto"><option value="0">never</option><option value="2">2 minutes</option><option value="5">5 minutes</option><option value="10">10 minutes</option><option value="30">30 minutes</option></select></div>
+  <div class="row" style="margin-top:6px"><span>With the remote untouched, show only the clock after</span><select id="idle" style="width:auto"><option value="0">never</option><option value="0.5">30 seconds</option><option value="2">2 minutes</option><option value="5">5 minutes</option><option value="10">10 minutes</option><option value="30">30 minutes</option></select></div>
 </section>
 
 <section>
@@ -300,7 +315,7 @@ var saveT = null;
 function body() {
   return {
     weather: C.weather, info: C.info.filter(function (l) { return l.entity; }), cards: C.cards.filter(function (c) { return c.entity; }),
-    rows: C.rows, labels: C.labels, style: C.style, liveTile: C.liveTile, audioTile: C.audioTile, consentKeys: C.consentKeys, inputs: C.inputs, hidden: C.hidden, selfAppId: C.selfAppId,
+    radio: C.radio, rows: C.rows, labels: C.labels, style: C.style, liveTile: C.liveTile, audioTile: C.audioTile, consentKeys: C.consentKeys, inputs: C.inputs, hidden: C.hidden, selfAppId: C.selfAppId,
     wallpaper: { set: C.wallpaper.set, drift: C.wallpaper.drift, crossfade: C.wallpaper.crossfade }, darkening: C.darkening, idleMinutes: C.idleMinutes
   };
 }
@@ -593,9 +608,114 @@ function openIcons(cb) {
 }
 $('mIcons').addEventListener('click', function (e) { var b = e.target.closest('[data-n]'); if (b) choose(b.dataset.n); });
 
+function logoControls(box, slot, version, urlField) {
+  var row = document.createElement('div');
+  row.className = 'row radioLogo';
+  row.innerHTML = '<img hidden width="56" height="56" alt="Logo">' +
+    '<input hidden type="file" accept="image/png,image/jpeg,image/webp">' +
+    '<button type="button">Logo hochladen</button><button type="button" hidden>Logo entfernen</button>' +
+    '<small role="status"></small>';
+  box.appendChild(row);
+  var image = row.querySelector('img'), picker = row.querySelector('input'), buttons = row.querySelectorAll('button');
+  var upload = buttons[0], remove = buttons[1], status = row.querySelector('small');
+  function busy(on) { upload.disabled = remove.disabled = on; }
+  function show(v) {
+    image.hidden = remove.hidden = !v;
+    urlField.disabled = !!v;
+    if (v) image.src = 'radiologo?slot=' + slot + '&v=' + v;
+    else image.removeAttribute('src');
+    status.textContent = v ? 'Lokal gespeichert · hat Vorrang vor der URL' : '';
+    busy(false);
+  }
+  function fail(e) { busy(false); status.textContent = e.message || 'Fehler beim Speichern'; toast(status.textContent, true); }
+  function sendLogo(data) {
+    busy(true);
+    status.textContent = 'Wird gespeichert …';
+    call('radiologo', {slot:slot, data:data}).then(function (d) {
+      show(d.version);
+      toast(data ? 'Logo gespeichert' : 'Lokales Logo entfernt');
+    }, fail);
+  }
+  upload.onclick = function () { picker.click(); };
+  remove.onclick = function () { sendLogo(''); };
+  picker.onchange = function () {
+    var file = picker.files[0];
+    picker.value = '';
+    if (!file) return;
+    if (!/^image\/(png|jpeg|webp)$/i.test(file.type) || file.size > 5242880) return fail(new Error('PNG, JPEG oder WebP bis 5 MB wählen'));
+    busy(true);
+    var img = new Image(), src = URL.createObjectURL(file);
+    img.onerror = function () { URL.revokeObjectURL(src); fail(new Error('Bild nicht lesbar')); };
+    img.onload = function () {
+      URL.revokeObjectURL(src);
+      try {
+        var canvas = document.createElement('canvas');
+        canvas.width = canvas.height = 192;
+        var scale = 192 / Math.max(img.naturalWidth, img.naturalHeight);
+        var w = img.naturalWidth * scale, h = img.naturalHeight * scale;
+        canvas.getContext('2d').drawImage(img, (192-w)/2, (192-h)/2, w, h);
+        sendLogo(canvas.toDataURL('image/png'));
+      } catch (e) { fail(e); }
+    };
+    img.src = src;
+  };
+  show(version);
+}
+
+function renderRadio(versions) {
+  var buffer = $('radioBuffer');
+  buffer.value = C.radio.bufferSeconds;
+  buffer.oninput = function () {
+    if (this.value !== '' && this.validity.valid) {
+      C.radio.bufferSeconds = Number(this.value);
+      save();
+    }
+  };
+  buffer.onchange = function () {
+    if (this.value === '' || !this.validity.valid) {
+      this.value = C.radio.bufferSeconds;
+      toast('Bitte ganze Sekunden von 0 bis 60 eingeben', true);
+    } else this.oninput();
+  };
+  $('radioOn').checked = C.radio.enabled;
+  $('radioOn').onchange = function () { C.radio.enabled = this.checked; save(); };
+  for (var i = 0; i < 6; i++) preset(i);
+  function preset(i) {
+    var station = C.radio.stations[i] || { name: '', url: '', logo: '' };
+    C.radio.stations[i] = station;
+    var box = document.createElement('div');
+    box.className = 'nested';
+    box.innerHTML = '<h3>Sender ' + (i + 1) + '</h3>';
+    function field(key, label) {
+      var input = document.createElement('input');
+      input.type = 'text';
+      input.placeholder = label;
+      input.setAttribute('aria-label', label + ' ' + (i + 1));
+      input.maxLength = key === 'name' ? 48 : 2048;
+      input.value = station[key];
+      input.oninput = function () {
+        var v = input.value.trim();
+        if (key !== 'name' && v && !/^https?:\/\/[a-z0-9._-]+(?::\d+)?(?:[/?][^\s\\]*)?$/i.test(v)) {
+          input.setCustomValidity('Vollständige HTTP- oder HTTPS-Adresse eingeben');
+          return;
+        }
+        input.setCustomValidity('');
+        station[key] = v;
+        save();
+      };
+      input.onblur = function () { if (!input.validity.valid) toast('Ungültige Adresse wurde nicht gespeichert', true); };
+      box.appendChild(input);
+      return input;
+    }
+    field('name', 'Sendername'); field('url', 'Stream-URL');
+    logoControls(box, i + 1, versions[i], field('logo', 'Logo-URL (optional)'));
+    $('presets').appendChild(box);
+  }
+}
+
 // ---------- start ----------
 call('config').then(function (d) {
-  C = d.config; walls = d.status.walls || {}; own = d.status.own || [];
+  C = d.config; renderRadio(d.status.radioLogos || []); walls = d.status.walls || {}; own = d.status.own || [];
   chip('chipTv', d.status.listening ? 'ok' : 'err', d.status.listening ? 'Home running on the TV' : 'Home stopped' + (d.status.error ? ': ' + d.status.error : ''));
   $('selfApp').value = C.selfAppId || '';
   $('tech').textContent = 'Port ' + C.port + ' · Vetro at 127.0.0.1:' + C.vetroPort;

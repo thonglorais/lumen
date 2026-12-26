@@ -74,7 +74,7 @@ def icon(color, glyph, size=256):
         d.polygon([(c - L * 1.2, c + L * .8), (c - L * .2, c - L * .7), (c + L * .4, c + L * .1), (c + L * .7, c - L * .2), (c + L * 1.2, c + L * .8)], fill=w)
         d.ellipse([c + L * .35, c - L * 1.05, c + L * .85, c - L * .55], fill=w)
     elif glyph == 'mic':
-        d.rounded_rectangle([c - L * .35, c - L * 1.05, c + L * .35, c + L * .25], radius=int(L * .35), fill=w)
+        d.rounded_rectangle([c - L * .35, c - L * 1.05, c + L * .35, c + L * .25], radius=max(0, int(L * .35) - 2), fill=w)
         d.arc([c - L * .7, c - L * .6, c + L * .7, c + L * .6], 0, 180, fill=w, width=lw)
         d.line([(c, c + L * .6), (c, c + L * 1.05)], fill=w, width=lw)
     elif glyph == 'globe':

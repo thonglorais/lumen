@@ -68,6 +68,8 @@ http.createServer((req, res) => {
 const cfgFile = path.join(__dirname, 'demo', 'config.json');
 const real = process.env.HA_URL && process.env.HA_TOKEN;
 fs.writeFileSync(cfgFile, JSON.stringify({
+  // The simulator resets the TV settings on start. Keep the user's radio presets.
+  radio: fs.existsSync(cfgFile) ? JSON.parse(fs.readFileSync(cfgFile, 'utf8')).radio : undefined,
   port: 18131, vetroPort: 18099,
   ha: real ? { url: process.env.HA_URL, token: process.env.HA_TOKEN } : { url: 'http://127.0.0.1:18123', token: 'demo' },
   weather: { source: 'internet', city: 'Lakeview', lat: 46.1, lon: 7.6, unit: 'c' },

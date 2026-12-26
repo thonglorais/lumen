@@ -356,3 +356,30 @@ if (fs.existsSync(helperScript)) test('helper verification compares the DLL, its
     assert.throws(() => verifyHelper(dll, rc, file(dll, '0'.repeat(64), rc)), /declares/);
     assert.throws(() => verifyHelper(dll, rc, file(dll, sha, Buffer.from('{}'))), /runtimeconfig/);
 });
+
+test('radio presets are limited, checked and survive unrelated edits', () => {
+    const radio = {enabled: true, stations: [{name:' Test ',url:'https://example.org/live',logo:'javascript:void(0)'}, ...Array(6).fill({url:'file:///tmp/x'})]};
+    const cfg = lumen.cleanConfig({radio});
+    assert.equal(cfg.radio.stations.length,6);
+    assert.equal(lumen.cleanConfig({radio:{stations:cfg.radio.stations.slice(0,5)}}).radio.stations.length,5);
+    assert.deepEqual(cfg.radio.stations[0],{name:'Test',url:'https://example.org/live',logo:''});
+    assert.equal(cfg.radio.stations[1].url,'');
+    assert.deepEqual(lumen.cleanConfig({idleMinutes:1},cfg).radio,cfg.radio);
+});
+
+test('radio buffer defaults to ten seconds and respects explicit zero, limits and partial updates', () => {
+    const clean = n => lumen.cleanConfig({radio:{bufferSeconds:n}});
+    assert.equal(lumen.cleanConfig({radio:{enabled:true}}).radio.bufferSeconds,10);
+    assert.equal(clean(0).radio.bufferSeconds,0);
+    assert.equal(clean(61).radio.bufferSeconds,60);
+    assert.equal(clean(-5).radio.bufferSeconds,0);
+    assert.equal(lumen.cleanConfig({radio:{enabled:false}},clean(17)).radio.bufferSeconds,17);
+});
+
+test('30 seconds survives settings saves and stays distinct from never and 30 minutes', () => {
+    for (const v of [0, 0.5, '0.5', 1, 2, 5, 10, 15, 30, 60]) {
+        const c = lumen.cleanConfig({idleMinutes:v});
+        assert.equal(c.idleMinutes, Number(v));
+        assert.equal(lumen.cleanConfig({labels:true}, c).idleMinutes, Number(v));
+    }
+});

@@ -76,6 +76,7 @@ var DEFAULTS = {
     liveTile: true,
     // an Audio tile in the app row: TV speakers, a soundbar on HDMI (ARC), both, optical, paired Bluetooth
     audioTile: true,
+    radio: { enabled: true, bufferSeconds: 10, stations: [] },
     // the numbers this TV uses for "TV + soundbar" and "TV + optical" (two per firmware family), learnt when seen
     audio: { tvArc: 8, tvOptical: 9 },
     // with Vetro TV Tuner on, a broadcaster's consent banner gets the remote until it is answered
@@ -190,6 +191,17 @@ function cleanConfig(p, old) {
     if (typeof p.labels === 'boolean') c.labels = p.labels;
     if (STYLES.indexOf(p.style) >= 0) c.style = p.style;
     if (typeof p.liveTile === 'boolean') c.liveTile = p.liveTile;
+    if (p.radio) {
+        if (p.radio.bufferSeconds !== undefined) c.radio.bufferSeconds = clampInt(p.radio.bufferSeconds, 0, 60, c.radio.bufferSeconds);
+        if (typeof p.radio.enabled === 'boolean') c.radio.enabled = p.radio.enabled;
+        if (Array.isArray(p.radio.stations)) c.radio.stations = p.radio.stations.slice(0, 6).map(function (item) {
+            item = item || {};
+            function address(v) {
+                return typeof v === 'string' && v.length <= 2048 && /^https?:\/\/[a-z0-9._-]+(?::\d+)?(?:[/?][^\s\\]*)?$/i.test(v.trim()) ? v.trim() : '';
+            }
+            return { name: str(item.name, 48).trim(), url: address(item.url), logo: address(item.logo) };
+        });
+    }
     if (typeof p.audioTile === 'boolean') c.audioTile = p.audioTile;
     if (typeof p.consentKeys === 'boolean') c.consentKeys = p.consentKeys;
     if (p.audio) {
@@ -206,7 +218,7 @@ function cleanConfig(p, old) {
         if (typeof p.wallpaper.crossfade === 'boolean') c.wallpaper.crossfade = p.wallpaper.crossfade;
     }
     if (p.darkening !== undefined) c.darkening = clampInt(p.darkening, 0, 100, c.darkening);
-    if (p.idleMinutes !== undefined) c.idleMinutes = clampInt(p.idleMinutes, 0, 120, c.idleMinutes);
+    if (p.idleMinutes !== undefined) c.idleMinutes = (p.idleMinutes === 0.5 || p.idleMinutes === '0.5') ? 0.5 : clampInt(p.idleMinutes, 0, 120, c.idleMinutes);
     if (typeof p.selfAppId === 'string' && (p.selfAppId === '' || APP_ID_RE.test(p.selfAppId))) c.selfAppId = p.selfAppId;
     return c;
 }
@@ -1039,11 +1051,56 @@ module.exports = function (ctx) {
 
     // --- the Home page server ---
 
+    // Keep uploaded images separate from settings so autosaves cannot overwrite them.
+    var radioDir = path.join(DATA, 'radio');
+    function logoPath(slot) {
+        if (typeof slot !== 'number' || slot % 1 !== 0 || slot < 1 || slot > 6) throw new Error('Ungültiger Senderplatz');
+        return path.join(radioDir, slot + '.png');
+    }
+    function logoVersion(slot) {
+        try { return String(fs.statSync(logoPath(slot)).mtime.getTime()); }
+        catch (e) { return ''; }
+    }
+    function radioVersions() {
+        return [1,2,3,4,5,6].map(logoVersion);
+    }
+    function radioForHome() {
+        var radio = clone(cfg.radio);
+        radioVersions().forEach(function (version, i) {
+            if (!version) return;
+            while (radio.stations.length <= i) radio.stations.push({name:'', url:'', logo:''});
+            radio.stations[i].logo = '/radio/' + (i + 1) + '?v=' + version;
+        });
+        return radio;
+    }
+    function serveLogo(slot, res) {
+        fs.readFile(logoPath(slot), function (e, data) {
+            if (e) return send(res, 404, 'text/plain', '');
+            send(res, 200, 'image/png', data);
+        });
+    }
+    function saveLogo(slot, data) {
+        var dest = logoPath(slot);
+        if (data === '') {
+            if (fs.existsSync(dest)) fs.unlinkSync(dest);
+            return;
+        }
+        if (typeof data !== 'string' || !/^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/.test(data)) throw new Error('PNG erwartet');
+        var png = buf(data.slice(22), 'base64');
+        if (png.length < 57 || png.length > 262144 ||
+            png.slice(0,16).toString('hex') !== '89504e470d0a1a0a0000000d49484452' ||
+            png.readUInt32BE(16) !== 192 || png.readUInt32BE(20) !== 192 ||
+            png.slice(-12).toString('hex') !== '0000000049454e44ae426082') throw new Error('Ungültiges Logo');
+        mkdirs(radioDir);
+        fs.writeFileSync(dest + '.tmp', png);
+        fs.renameSync(dest + '.tmp', dest);
+    }
+
     function pageState() {
         return Promise.all([cfg.rows.apps ? homeRow() : Promise.resolve({ apps: [] }), cfg.rows.inputs ? inputs() : Promise.resolve({ items: [], current: null })]).then(function (r) {
             var hidden = cfg.hidden || [];
             return {
-                build: BUILD, labels: cfg.labels, style: cfg.style, rows: cfg.rows, darkening: cfg.darkening, idleMinutes: cfg.idleMinutes,
+                build: BUILD, radio: radioForHome(), labels: cfg.labels, style: cfg.style, rows: cfg.rows, darkening: cfg.darkening, idleMinutes: cfg.idleMinutes,
                 wallpaper: { drift: cfg.wallpaper.drift, crossfade: cfg.wallpaper.crossfade, versions: wallVersions() },
                 apps: r[0].apps.filter(shownIn(hidden)), appsFrom: r[0].from || null,
                 appsShown: r[0].apps.filter(function (a) { return !a.special && shownIn(hidden)(a); }).length, appsTotal: r[0].apps.filter(function (a) { return !a.special; }).length,
@@ -1073,6 +1130,7 @@ module.exports = function (ctx) {
         if (req.method === 'GET' && (url === '/' || url === '/index.html')) return fs.readFile(file('home.html'), function (e, d) { e ? send(res, 500, 'text/plain', 'missing') : send(res, 200, 'text/html; charset=utf-8', d); });
         if (req.method === 'GET' && (url === '/home.js' || url === '/home.css')) return fs.readFile(file(url.slice(1)), function (e, d) { e ? send(res, 404, 'text/plain', '') : send(res, 200, url === '/home.js' ? 'application/javascript; charset=utf-8' : 'text/css; charset=utf-8', d); });
         if (req.method === 'GET' && url === '/fonts.css') return fs.readFile(file('fonts.css'), function (e, d) { e ? send(res, 404, 'text/plain', '') : send(res, 200, 'text/css', d, { 'cache-control': 'max-age=86400' }); });
+        if (req.method === 'GET' && (m = /^\/radio\/([1-6])$/.exec(url))) return serveLogo(+m[1], res);
         if (req.method === 'GET' && url === '/api/state') return pageState().then(function (d) { json(res, d); }, function (e) { json(res, { error: e.message }, 503); });
         if (req.method === 'GET' && url === '/api/allapps') return allAppsForPage().then(function (d) { json(res, { apps: d }); }, function (e) { json(res, { error: e.message }, 503); });
         var lm = /[?&]lang=([A-Za-z-]{2,10})/.exec(req.url);
@@ -1261,7 +1319,7 @@ module.exports = function (ctx) {
             consent: { on: !!consent.timer, steppedAside: consent.mine, last: consent.last, recent: consent.recent } }; },
         route: function (req, res, sub) {
             if (sub === 'ui' && req.method === 'GET') { fs.readFile(file('ui.html'), function (e, d) { e ? send(res, 500, 'text/plain', 'missing') : send(res, 200, 'text/html; charset=utf-8', d); }); return true; }
-            if (sub === 'config' && req.method === 'GET') { json(res, { config: publicConfig(), status: { listening: listening, error: lastError, walls: wallVersions(), own: ownWalls() } }); return true; }
+            if (sub === 'config' && req.method === 'GET') { json(res, { config: publicConfig(), status: { radioLogos: radioVersions(), listening: listening, error: lastError, walls: wallVersions(), own: ownWalls() } }); return true; }
             if (sub === 'config' && req.method === 'POST') {
                 readJson(req, 65536, function (e, p) {
                     if (e) return json(res, { ok: false, error: e.message }, 400);
@@ -1335,6 +1393,25 @@ module.exports = function (ctx) {
                 var ws = /[?&]slot=(morning|afternoon|evening|night)/.exec(req.url), wf = ws && wallFile(ws[1]);
                 if (!wf) { send(res, 404, 'text/plain', ''); return true; }
                 fs.readFile(wf, function (e, d) { e ? send(res, 404, 'text/plain', '') : send(res, 200, 'image/jpeg', d, { 'cache-control': 'private, max-age=60' }); });
+                return true;
+            }
+            if (sub === 'radiologo' && req.method === 'GET') {
+                var slotMatch = /[?&]slot=([1-6])(?:&|$)/.exec(req.url);
+                if (slotMatch) serveLogo(+slotMatch[1], res);
+                else send(res, 400, 'text/plain', '');
+                return true;
+            }
+            if (sub === 'radiologo' && req.method === 'POST') {
+                if (!/^application\/json\b/i.test(req.headers['content-type'] || '')) {
+                    json(res, {ok:false, error:'JSON erwartet'}, 415);
+                    return true;
+                }
+                readJson(req, 360000, function (e, p) {
+                    if (e) return json(res, {ok:false, error:e.message}, 400);
+                    try { saveLogo(p.slot, p.data); }
+                    catch (err) { return json(res, {ok:false, error:err.message}, 400); }
+                    json(res, {ok:true, version:logoVersion(p.slot)});
+                });
                 return true;
             }
             if (sub === 'upload' && req.method === 'POST') {
